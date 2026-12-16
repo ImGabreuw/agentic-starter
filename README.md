@@ -25,7 +25,7 @@ To reuse this repository as a template, enable **Template repository** under Set
 - Allow only the actions required by the repository, including their dependencies.
 - Enable **Require actions to be pinned to a full-length commit SHA**.
 
-The workflow uses `actions/checkout` and `zizmorcore/zizmor-action`. If the allowlist checks composite dependencies, also permit `github/codeql-action/upload-sarif` (referenced by zizmor but not executed).
+Allow `actions/checkout`, `dorny/paths-filter`, `aquaproj/aqua-installer`, `astral-sh/setup-uv` and `zizmorcore/zizmor-action`. If the allowlist checks composite dependencies, also permit `github/codeql-action/upload-sarif` (referenced by zizmor but not executed).
 
 #### Fork pull request workflows
 
@@ -37,7 +37,7 @@ The workflow uses `actions/checkout` and `zizmorcore/zizmor-action`. If the allo
 - Select **Read repository contents and packages permissions**.
 - Disable **Allow GitHub Actions to create and approve pull requests**.
 
-Review external contributions, especially workflow, script and scanner-configuration changes, before approving workflow execution. Do not use `pull_request_target` to execute untrusted PR code.
+Review external contributions, especially workflow and scanner-configuration changes, before approving workflow execution. Do not use `pull_request_target` to execute untrusted PR code.
 
 ### Settings > Rules > Rulesets
 
@@ -96,5 +96,4 @@ Complete the following checklist according to the project's technology stack:
 - [ ] Create automated test files.
 - [ ] Integrate linting and tests into `.github/workflows/ci.yml` as blocking checks.
 - [ ] Add the project's package ecosystem to `.github/dependabot.yml` (use a seven-day cooldown) and commit applicable lockfiles.
-- [ ] Extend the workflow's manifest patterns if the package ecosystem is not covered.
-
+- [ ] Confirm OSV-Scanner detects the project's dependencies (empty repositories may have no lockfiles).

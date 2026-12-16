@@ -26,6 +26,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      pull-requests: read
+    env:
+      AQUA_CONFIG: ${{ github.workspace }}/.github/aqua.yaml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,75 +36,47 @@ jobs:
           persist-credentials: false
 
       - name: Detect relevant changes
-        id: scope
+        if: github.event_name == 'pull_request'
+        id: changes
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: some-with-excludes
+          filters: |
+            github_yaml:
+              - '.github/**/*.{yml,yaml}'
+            source:
+              - '**'
+              - '!README.md'
+              - '!docs/**/*.md'
+              - '!.github/**/*.{yml,yaml}'
+            scanner_config:
+              - '.github/workflows/ci.yml'
+              - '.github/aqua.yaml'
+              - '.github/aqua-checksums.json'
+
+      # Manual and merge queue runs do not use path filters.
+      - name: Install scanners
+        uses: aquaproj/aqua-installer@c4b4103e24fc1a5271e45efb5e80190c7871362a # v4.2.0
+        with:
+          aqua_version: v2.66.1
+          packages: |
+            gitleaks
+            ${{ steps.changes.outputs.github_yaml != 'false' && 'actionlint' || '' }}
+            ${{ (steps.changes.outputs.source != 'false' || steps.changes.outputs.scanner_config == 'true') && 'osv-scanner' || '' }}
+
+      - name: Scan secrets
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          GITLEAKS_LOG_OPTS: ${{ github.event_name == 'pull_request' && format('{0}..HEAD', github.event.pull_request.base.sha) || 'HEAD' }}
         run: |
-          set -eu
-          # Common dependency manifests and lockfiles, including nested projects.
-          # Extend this list when introducing a new package ecosystem.
-          manifests=(
-            package.json package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml
-            bun.lock bun.lockb deno.json deno.jsonc deno.lock
-            pyproject.toml uv.lock poetry.lock Pipfile Pipfile.lock pdm.lock 'requirements*.txt'
-            go.mod go.sum Cargo.toml Cargo.lock pom.xml build.gradle build.gradle.kts gradle.lockfile
-            packages.lock.json packages.config '*.csproj' '*.fsproj' '*.vbproj'
-            Gemfile Gemfile.lock composer.json composer.lock mix.exs mix.lock
-            pubspec.yaml pubspec.lock renv.lock Package.resolved
-            conan.lock conanfile.txt conanfile.py '*.lock' '*.cdx.json' '*.spdx.json'
-          )
-          manifest_paths=()
-          for pattern in "${manifests[@]}"; do
-            manifest_paths+=(":(glob,icase)**/$pattern")
-          done
-
-          # An unknown base or manual run must never skip a scan.
-          github_yaml=true
-          source=true
-          dependencies=true
-          base="${BASE_SHA:-}"
-          if [[ "$base" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
-            changed() {
-              local status=0
-              git diff --quiet --no-renames "$base" HEAD -- "$@" || status=$?
-              if [[ "$status" == 0 ]]; then
-                printf false
-              else
-                # Also run on a diff error (fail safe).
-                printf true
-              fi
-            }
-            github_yaml=$(changed ':(glob,icase).github/**/*.yml' ':(glob,icase).github/**/*.yaml')
-            source=$(changed . ':(exclude,top)README.md' ':(exclude,glob,icase)docs/**/*.md' \
-              ':(exclude,glob,icase).github/**/*.yml' ':(exclude,glob,icase).github/**/*.yaml')
-            dependencies=$(changed "${manifest_paths[@]}" \
-              ':(glob,icase)**/osv-scanner.toml' .ci/scan.sh .github/workflows/ci.yml)
-          fi
-
-          # A known manifest with zero discovered packages must fail the OSV scan.
-          tracked_manifests=$(git ls-files -- "${manifest_paths[@]}")
-          has_manifest=false
-          if [[ -n "$tracked_manifests" ]]; then
-            has_manifest=true
-          fi
-          {
-            echo "github_yaml=$github_yaml"
-            echo "source=$source"
-            echo "dependencies=$dependencies"
-            echo "manifest=$has_manifest"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Scan secrets (also on documentation-only PRs)
-        env:
-          SCAN_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: bash .ci/scan.sh secrets
+          gitleaks git --log-opts="$GITLEAKS_LOG_OPTS" --redact=100 --no-banner .
+          gitleaks dir --redact=100 --no-banner .
 
       - name: Validate GitHub Actions syntax
-        if: steps.scope.outputs.github_yaml != 'false'
-        run: bash .ci/scan.sh actionlint
+        if: steps.changes.outputs.github_yaml != 'false'
+        run: actionlint -color
 
       - name: Audit workflows
-        if: steps.scope.outputs.github_yaml != 'false'
+        if: steps.changes.outputs.github_yaml != 'false'
         uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0
         with:
           advanced-security: false
@@ -109,15 +84,22 @@ jobs:
           min-severity: medium
           annotations: true
 
-      - name: Audit dependency locks and manifests
-        if: steps.scope.outputs.dependencies != 'false'
-        env:
-          HAS_MANIFEST: ${{ steps.scope.outputs.manifest }}
-        run: bash .ci/scan.sh dependencies
+      - name: Audit dependencies
+        if: steps.changes.outputs.source != 'false' || steps.changes.outputs.scanner_config == 'true'
+        run: osv-scanner scan source --recursive --no-resolve --no-call-analysis=all --no-ignore --allow-no-lockfiles .
+
+      - name: Set up uv
+        if: steps.changes.outputs.source != 'false' || steps.changes.outputs.scanner_config == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.10'
+          checksum: 'bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c'
+          require-checksums: true
+          enable-cache: false
 
       - name: Scan first-party code
-        if: steps.scope.outputs.source != 'false'
-        run: bash .ci/scan.sh sast
-
-      # For small projects, add language-specific checks here if they fit
-      # the runner/time limit. Otherwise add a separate required project job.
+        if: steps.changes.outputs.source != 'false' || steps.changes.outputs.scanner_config == 'true'
+        run: >-
+          uvx --no-config --no-cache --no-build --python 3.12 --from semgrep==1.189.0
+          semgrep scan --config p/security-audit --metrics=off --disable-version-check
+          --error --strict --jobs=1 --no-git-ignore --exclude .git .
