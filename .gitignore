@@ -14,9 +14,6 @@
 *.db
 *.dump
 *.sql.gz
-*.tfstate
-*.tfstate.*
-*.tfplan
 .ssh/
 .aws/
 id_rsa
@@ -43,4 +40,3 @@ venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.terraform/

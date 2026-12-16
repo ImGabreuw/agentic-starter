@@ -36,16 +36,9 @@ case "${1:-}" in
       "$work/gitleaks" git --log-opts='--all' --redact=100 --no-banner .
     fi
     # Covers current files, including content introduced by a merge.
-    "$work/gitleaks" dir --redact=100 --no-banner --max-target-megabytes=5 .
+    "$work/gitleaks" dir --redact=100 --no-banner .
     ;;
   dependencies)
-    # Skip the download entirely only in a pristine template/docs-only project.
-    # Any additional tracked non-documentation file is checked; unknown
-    # ecosystems produce an explicit no-coverage message rather than a false claim.
-    if python3 .ci/repo_policy.py --empty-project; then
-      echo 'No application files yet; dependency scan not applicable.'
-      exit 0
-    fi
     download_verified \
       "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64" \
       "$OSV_SHA" "$work/osv-scanner"
@@ -57,8 +50,8 @@ case "${1:-}" in
     status=$?
     set -e
     if [[ "$status" == 128 ]]; then
-      if python3 .ci/repo_policy.py --has-manifest; then
-        echo '::error::Manifest detected, but no packages found. Configure a supported lockfile or scanner.'
+      if [[ "${HAS_MANIFEST:-unknown}" != "false" ]]; then
+        echo '::error::No packages found with a known or unknown manifest scope. Configure a supported lockfile or scanner.'
         exit 1
       fi
       echo '::warning::No known dependencies identified. Confirm ecosystem coverage.'
@@ -67,10 +60,6 @@ case "${1:-}" in
     exit "$status"
     ;;
   sast)
-    if python3 .ci/repo_policy.py --empty-project; then
-      echo 'No application files yet; SAST not applicable.'
-      exit 0
-    fi
     # pip installs only prebuilt wheels; no app dependencies and no source builds.
     # The Semgrep version is fixed; its transitive wheel dependencies are
     # resolved by pip. For stricter tool supply-chain control, lock their hashes.

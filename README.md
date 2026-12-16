@@ -74,9 +74,19 @@ Enable the following features where available:
 - Dependabot alerts.
 - [Dependabot malware alerts](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-malware-alerts).
 - Dependabot security updates.
-- Secret scanning.
-- Push protection.
 - Private vulnerability reporting.
+
+#### Secret push protection
+
+Repository-level push protection is disabled by default, including for public repositories. Enable it explicitly:
+
+1. Open **Settings > Advanced Security**.
+2. Under **Secret Protection**, enable **Secret scanning** if it is not already enabled.
+3. Next to **Push protection**, click **Enable**.
+
+This is free for public repositories; private repositories may require an eligible plan.
+
+[GitHub push protection documentation](https://docs.github.com/en/code-security/concepts/secret-security/push-protection#push-protection-for-repositories).
 
 ## 2. Next steps
 

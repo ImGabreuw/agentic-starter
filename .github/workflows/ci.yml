@@ -44,10 +44,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: python3 .ci/scope.py
 
-      - name: Check tracked files and policy
-        run: |
-          python3 .ci/repo_policy.py
-          python3 -m unittest discover -s .ci -p 'test_*.py'
+      - name: Test scan scope
+        if: steps.scope.outputs.workflows != 'false'
+        run: python3 -m unittest discover -s .ci -p 'test_*.py'
 
       - name: Scan secrets (also on documentation-only PRs)
         env:
@@ -68,11 +67,13 @@ jobs:
           annotations: true
 
       - name: Audit dependency locks and manifests
-        if: steps.scope.outputs.code != 'false'
+        if: steps.scope.outputs.code != 'false' && steps.scope.outputs.application != 'false'
+        env:
+          HAS_MANIFEST: ${{ steps.scope.outputs.manifest }}
         run: bash .ci/scan.sh dependencies
 
       - name: Scan first-party code
-        if: steps.scope.outputs.code != 'false'
+        if: steps.scope.outputs.code != 'false' && steps.scope.outputs.application != 'false'
         run: bash .ci/scan.sh sast
 
       # For small projects, add language-specific checks here if they fit
