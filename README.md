@@ -25,7 +25,7 @@ To reuse this repository as a template, enable **Template repository** under Set
 - Allow only the actions required by the repository, including their dependencies.
 - Enable **Require actions to be pinned to a full-length commit SHA**.
 
-Allow `actions/checkout`, `dorny/paths-filter`, `aquaproj/aqua-installer`, `astral-sh/setup-uv` and `zizmorcore/zizmor-action`. If the allowlist checks composite dependencies, also permit `github/codeql-action/upload-sarif` (referenced by zizmor but not executed).
+Allow `actions/checkout`, `actions/cache/restore`, `actions/cache/save`, `dorny/paths-filter`, `aquaproj/aqua-installer`, `astral-sh/setup-uv` and `zizmorcore/zizmor-action`. If the allowlist checks composite dependencies, also permit `github/codeql-action/upload-sarif` (referenced by zizmor but not executed).
 
 #### Fork pull request workflows
 
@@ -41,7 +41,7 @@ Review external contributions, especially workflow and scanner-configuration cha
 
 ### Settings > Rules > Rulesets
 
-Manually run **Actions > CI > Run workflow** on `master` first to register the required status check.
+Manually run **Actions > CI > Run workflow** on `master` first to register the required status check and populate the scanner caches.
 
 Create a new branch ruleset:
 
@@ -87,6 +87,13 @@ Repository-level push protection is disabled by default, including for public re
 This is free for public repositories; private repositories may require an eligible plan.
 
 [GitHub push protection documentation](https://docs.github.com/en/code-security/concepts/secret-security/push-protection#push-protection-for-repositories).
+
+### CI behavior
+
+- Pull requests use the checked-out Git history to detect relevant changes. Semgrep compares findings against the pull request base commit; scanner-policy changes trigger a full scan.
+- The full security audit runs manually and every Saturday at 06:23 UTC. Merge queue checks, if enabled, also run without path filtering.
+- Only manual and scheduled runs on the default branch save scanner caches; pull request and merge queue jobs can restore them. Rerun CI on `master` after updating scanner versions to warm the new caches.
+- Keep the included security check within the five-minute job timeout. Revisit the runner and scan scope as the project grows.
 
 ## 2. Next steps
 
