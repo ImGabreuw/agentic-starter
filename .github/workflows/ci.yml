@@ -7,12 +7,6 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
-    inputs:
-      deliver:
-        description: 'Generate source bundle from master after checks'
-        type: boolean
-        required: false
-        default: false
 
 # No duplicate automatic run on push to master. Protect master with a ruleset.
 permissions: {}
@@ -38,27 +32,76 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Identify scan scope
+      - name: Detect relevant changes
         id: scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: python3 .ci/scope.py
+        run: |
+          set -eu
+          # Common dependency manifests and lockfiles, including nested projects.
+          # Extend this list when introducing a new package ecosystem.
+          manifests=(
+            package.json package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml
+            bun.lock bun.lockb deno.json deno.jsonc deno.lock
+            pyproject.toml uv.lock poetry.lock Pipfile Pipfile.lock pdm.lock 'requirements*.txt'
+            go.mod go.sum Cargo.toml Cargo.lock pom.xml build.gradle build.gradle.kts gradle.lockfile
+            packages.lock.json packages.config '*.csproj' '*.fsproj' '*.vbproj'
+            Gemfile Gemfile.lock composer.json composer.lock mix.exs mix.lock
+            pubspec.yaml pubspec.lock renv.lock Package.resolved
+            conan.lock conanfile.txt conanfile.py '*.lock' '*.cdx.json' '*.spdx.json'
+          )
+          manifest_paths=()
+          for pattern in "${manifests[@]}"; do
+            manifest_paths+=(":(glob,icase)**/$pattern")
+          done
 
-      - name: Test scan scope
-        if: steps.scope.outputs.workflows != 'false'
-        run: python3 -m unittest discover -s .ci -p 'test_*.py'
+          # An unknown base or manual run must never skip a scan.
+          github_yaml=true
+          source=true
+          dependencies=true
+          base="${BASE_SHA:-}"
+          if [[ "$base" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            changed() {
+              local status=0
+              git diff --quiet --no-renames "$base" HEAD -- "$@" || status=$?
+              if [[ "$status" == 0 ]]; then
+                printf false
+              else
+                # Also run on a diff error (fail safe).
+                printf true
+              fi
+            }
+            github_yaml=$(changed ':(glob,icase).github/**/*.yml' ':(glob,icase).github/**/*.yaml')
+            source=$(changed . ':(exclude,top)README.md' ':(exclude,glob,icase)docs/**/*.md' \
+              ':(exclude,glob,icase).github/**/*.yml' ':(exclude,glob,icase).github/**/*.yaml')
+            dependencies=$(changed "${manifest_paths[@]}" \
+              ':(glob,icase)**/osv-scanner.toml' .ci/scan.sh .github/workflows/ci.yml)
+          fi
+
+          # A known manifest with zero discovered packages must fail the OSV scan.
+          tracked_manifests=$(git ls-files -- "${manifest_paths[@]}")
+          has_manifest=false
+          if [[ -n "$tracked_manifests" ]]; then
+            has_manifest=true
+          fi
+          {
+            echo "github_yaml=$github_yaml"
+            echo "source=$source"
+            echo "dependencies=$dependencies"
+            echo "manifest=$has_manifest"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Scan secrets (also on documentation-only PRs)
         env:
-          SCAN_BASE: ${{ steps.scope.outputs.base }}
+          SCAN_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: bash .ci/scan.sh secrets
 
       - name: Validate GitHub Actions syntax
-        if: steps.scope.outputs.workflows != 'false'
+        if: steps.scope.outputs.github_yaml != 'false'
         run: bash .ci/scan.sh actionlint
 
       - name: Audit workflows
-        if: steps.scope.outputs.workflows != 'false'
+        if: steps.scope.outputs.github_yaml != 'false'
         uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0
         with:
           advanced-security: false
@@ -67,31 +110,14 @@ jobs:
           annotations: true
 
       - name: Audit dependency locks and manifests
-        if: steps.scope.outputs.code != 'false' && steps.scope.outputs.application != 'false'
+        if: steps.scope.outputs.dependencies != 'false'
         env:
           HAS_MANIFEST: ${{ steps.scope.outputs.manifest }}
         run: bash .ci/scan.sh dependencies
 
       - name: Scan first-party code
-        if: steps.scope.outputs.code != 'false' && steps.scope.outputs.application != 'false'
+        if: steps.scope.outputs.source != 'false'
         run: bash .ci/scan.sh sast
 
       # For small projects, add language-specific checks here if they fit
       # the runner/time limit. Otherwise add a separate required project job.
-
-      - name: Prepare source delivery
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.deliver
-        run: |
-          mkdir -p dist
-          git archive --format=tar.gz --prefix=source/ HEAD > dist/source.tar.gz
-          git rev-parse HEAD > dist/COMMIT
-          (cd dist && sha256sum source.tar.gz COMMIT > SHA256SUMS)
-
-      - name: Upload source delivery
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.deliver
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: source-${{ github.sha }}
-          path: dist/
-          if-no-files-found: error
-          retention-days: 3

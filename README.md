@@ -25,7 +25,7 @@ To reuse this repository as a template, enable **Template repository** under Set
 - Allow only the actions required by the repository, including their dependencies.
 - Enable **Require actions to be pinned to a full-length commit SHA**.
 
-The workflow uses `actions/checkout`, `zizmorcore/zizmor-action` and `actions/upload-artifact`. If the allowlist checks composite dependencies, also permit `github/codeql-action/upload-sarif` (referenced by zizmor but not executed).
+The workflow uses `actions/checkout` and `zizmorcore/zizmor-action`. If the allowlist checks composite dependencies, also permit `github/codeql-action/upload-sarif` (referenced by zizmor but not executed).
 
 #### Fork pull request workflows
 
@@ -95,8 +95,6 @@ Complete the following checklist according to the project's technology stack:
 - [ ] Create linting and formatting configuration files.
 - [ ] Create automated test files.
 - [ ] Integrate linting and tests into `.github/workflows/ci.yml` as blocking checks.
-- [ ] Add the project's package ecosystem to `.github/dependabot.yml` and commit applicable lockfiles.
+- [ ] Add the project's package ecosystem to `.github/dependabot.yml` (use a seven-day cooldown) and commit applicable lockfiles.
+- [ ] Extend the workflow's manifest patterns if the package ecosystem is not covered.
 
-## 3. Delivery (optional)
-
-Run **Actions > CI > Run workflow** on `master` with `deliver` enabled to produce a checked source archive and SHA-256 checksums. The workflow does not deploy or publish releases.
