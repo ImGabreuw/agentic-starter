@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [master]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+    inputs:
+      deliver:
+        description: 'Generate source bundle from master after checks'
+        type: boolean
+        required: false
+        default: false
+
+# No duplicate automatic run on push to master. Protect master with a ruleset.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  security:
+    name: security-check
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Identify scan scope
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: python3 .ci/scope.py
+
+      - name: Check tracked files and policy
+        run: |
+          python3 .ci/repo_policy.py
+          python3 -m unittest discover -s .ci -p 'test_*.py'
+
+      - name: Scan secrets (also on documentation-only PRs)
+        env:
+          SCAN_BASE: ${{ steps.scope.outputs.base }}
+        run: bash .ci/scan.sh secrets
+
+      - name: Validate GitHub Actions syntax
+        if: steps.scope.outputs.workflows != 'false'
+        run: bash .ci/scan.sh actionlint
+
+      - name: Audit workflows
+        if: steps.scope.outputs.workflows != 'false'
+        uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0
+        with:
+          advanced-security: false
+          online-audits: false
+          min-severity: medium
+          annotations: true
+
+      - name: Audit dependency locks and manifests
+        if: steps.scope.outputs.code != 'false'
+        run: bash .ci/scan.sh dependencies
+
+      - name: Scan first-party code
+        if: steps.scope.outputs.code != 'false'
+        run: bash .ci/scan.sh sast
+
+      # For small projects, add language-specific checks here if they fit
+      # the runner/time limit. Otherwise add a separate required project job.
+
+      - name: Prepare source delivery
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.deliver
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz --prefix=source/ HEAD > dist/source.tar.gz
+          git rev-parse HEAD > dist/COMMIT
+          (cd dist && sha256sum source.tar.gz COMMIT > SHA256SUMS)
+
+      - name: Upload source delivery
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.deliver
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: source-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
