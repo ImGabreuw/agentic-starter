@@ -126,17 +126,29 @@ jobs:
           printf '%s\n' "$report"
 
           jq -es --argjson status "$status" '
+            def high_cvss:
+              if .max_severity == "" then false
+              else (.max_severity | tonumber) as $score
+                | if $score < 0 or $score > 10 then error("Invalid CVSS score")
+                  else $score >= 7 end
+              end;
+
+            def high_advisory:
+              any(
+                (.database_specific.severity?, (.severity[]? | select(.type == "Ubuntu") | .score))
+                | strings | ascii_upcase;
+                IN("HIGH", "CRITICAL")
+              );
+
             if length != 1 or (.[0].results | type) != "array" then
               error("Invalid OSV-Scanner report")
             else [.[0].results[].packages[]] end
-            | ($status == 0 or any(.[]; (.groups | length) > 0))
-              and all(.[];
-                ((.vulnerabilities | length) == 0 or (.groups | length) > 0)
-                and all(.groups[]; .max_severity == "" or (.max_severity | tonumber | . >= 0 and . < 7))
-                and all(.vulnerabilities[]
-                  | (.database_specific.severity?, (.severity[]? | select(.type == "Ubuntu") | .score))
-                  | strings | ascii_upcase; IN("HIGH", "CRITICAL") | not)
-              )
+            | if ($status == 1 and (any(.[]; (.groups | length) > 0) | not))
+                or any(.[]; (.vulnerabilities | length) > 0 and (.groups | length) == 0)
+              then error("Missing vulnerability groups")
+              else . end
+            | any(.[]; any(.groups[]; high_cvss) or any(.vulnerabilities[]; high_advisory))
+            | not
           ' <<< "$report" || { echo '::error::High/critical vulnerabilities or invalid OSV report.'; exit 1; }
 
       - name: Set up uv
