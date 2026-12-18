@@ -118,58 +118,26 @@ jobs:
       - name: Audit dependencies
         if: steps.changes.outputs.source != 'false' || steps.changes.outputs.scanner_config == 'true'
         run: |
-          report=$(mktemp)
-          trap 'rm -f "$report"' EXIT
           status=0
-          osv-scanner scan source --recursive --no-resolve --no-call-analysis=all \
-            --no-ignore --allow-no-lockfiles --format json --output-file "$report" . || status=$?
+          report=$(osv-scanner scan source --recursive --no-resolve --no-call-analysis=all \
+            --no-ignore --allow-no-lockfiles --format json .) || status=$?
+          # Exit 1 reports vulnerabilities; other failures must still block CI.
+          (( status <= 1 )) || exit "$status"
+          printf '%s\n' "$report"
 
-          # Exit 1 means vulnerabilities were found. Other nonzero codes are scan errors.
-          if (( status != 0 && status != 1 )); then
-            exit "$status"
-          fi
-
-          findings=$(jq -ces '
-            def advisory_labels($ids):
-              [
-                .vulnerabilities[]?
-                | select(.id as $id | $ids | index($id) != null)
-                | (.database_specific.severity?,
-                   (.severity[]? | select(.type == "Ubuntu") | .score))
-                | strings | ascii_upcase
-              ] | unique;
+          jq -es --argjson status "$status" '
             if length != 1 or (.[0].results | type) != "array" then
               error("Invalid OSV-Scanner report")
-            else .[0] end
-            | [
-              .results[].packages[] | . as $pkg
-              | if ((.vulnerabilities // []) | length) > 0 and ((.groups // []) | length) == 0 then
-                  error("OSV-Scanner returned vulnerabilities without severity groups")
-                else . end
-              | .groups[]? | . as $group
-              | (if .max_severity == "" then null else (.max_severity | tonumber) end) as $cvss
-              | if $cvss != null and ($cvss < 0 or $cvss > 10) then error("Invalid CVSS score") else . end
-              | ($pkg | advisory_labels($group.ids)) as $labels
-              | {
-                  package: $pkg.package.name,
-                  version: $pkg.package.version,
-                  ids: $group.ids,
-                  cvss: $cvss,
-                  advisory_severity: $labels,
-                  blocking: (($cvss != null and $cvss >= 7) or any($labels[]; IN("HIGH", "CRITICAL")))
-                }
-            ]' "$report")
-
-          # Report every finding, including low, medium and unknown severities.
-          jq -c '.[]' <<< "$findings"
-          if (( status == 1 )) && [[ "$findings" == '[]' ]]; then
-            echo '::error::OSV-Scanner reported findings but none could be evaluated.'
-            exit 1
-          fi
-          if ! jq -e 'all(.[]; .blocking | not)' <<< "$findings" > /dev/null; then
-            echo '::error::OSV-Scanner found high or critical vulnerabilities.'
-            exit 1
-          fi
+            else [.[0].results[].packages[]] end
+            | ($status == 0 or any(.[]; (.groups | length) > 0))
+              and all(.[];
+                ((.vulnerabilities | length) == 0 or (.groups | length) > 0)
+                and all(.groups[]; .max_severity == "" or (.max_severity | tonumber | . >= 0 and . < 7))
+                and all(.vulnerabilities[]
+                  | (.database_specific.severity?, (.severity[]? | select(.type == "Ubuntu") | .score))
+                  | strings | ascii_upcase; IN("HIGH", "CRITICAL") | not)
+              )
+          ' <<< "$report" || { echo '::error::High/critical vulnerabilities or invalid OSV report.'; exit 1; }
 
       - name: Set up uv
         if: steps.changes.outputs.source != 'false' || steps.changes.outputs.scanner_config == 'true'
