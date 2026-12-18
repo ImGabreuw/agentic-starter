@@ -91,6 +91,7 @@ This is free for public repositories; private repositories may require an eligib
 ### CI behavior
 
 - Pull requests use the checked-out Git history to detect relevant changes. Semgrep compares findings against the pull request base commit; scanner-policy changes trigger a full scan.
+- OSV-Scanner reports all detected vulnerabilities, but only high or critical findings (CVSS 7.0 or greater, or an explicit high/critical advisory severity) block CI. Findings without severity remain visible and non-blocking; scanner execution errors still fail CI.
 - The full security audit runs manually and every Saturday at 06:23 UTC. Merge queue checks, if enabled, also run without path filtering.
 - Only manual and scheduled runs on the default branch save scanner caches; pull request and merge queue jobs can restore them. Rerun CI on `master` after updating scanner versions to warm the new caches.
 - Keep the included security check within the five-minute job timeout. Revisit the runner and scan scope as the project grows.
