@@ -58,6 +58,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/aqua.yaml'
               - '.github/aqua-checksums.json'
+              - '.github/scripts/*.py'
               - '**/.semgrepignore'
 
       - name: Restore scanner cache
@@ -115,42 +116,6 @@ jobs:
           min-severity: medium
           annotations: true
 
-      - name: Audit dependencies
-        if: steps.changes.outputs.source != 'false' || steps.changes.outputs.scanner_config == 'true'
-        run: |
-          status=0
-          report=$(osv-scanner scan source --recursive --no-resolve --no-call-analysis=all \
-            --no-ignore --allow-no-lockfiles --format json .) || status=$?
-          # Exit 1 reports vulnerabilities; other failures must still block CI.
-          (( status <= 1 )) || exit "$status"
-          printf '%s\n' "$report"
-
-          jq -es --argjson status "$status" '
-            def high_cvss:
-              if .max_severity == "" then false
-              else (.max_severity | tonumber) as $score
-                | if $score < 0 or $score > 10 then error("Invalid CVSS score")
-                  else $score >= 7 end
-              end;
-
-            def high_advisory:
-              any(
-                (.database_specific.severity?, (.severity[]? | select(.type == "Ubuntu") | .score))
-                | strings | ascii_upcase;
-                IN("HIGH", "CRITICAL")
-              );
-
-            if length != 1 or (.[0].results | type) != "array" then
-              error("Invalid OSV-Scanner report")
-            else [.[0].results[].packages[]] end
-            | if ($status == 1 and (any(.[]; (.groups | length) > 0) | not))
-                or any(.[]; (.vulnerabilities | length) > 0 and (.groups | length) == 0)
-              then error("Missing vulnerability groups")
-              else . end
-            | any(.[]; any(.groups[]; high_cvss) or any(.vulnerabilities[]; high_advisory))
-            | not
-          ' <<< "$report" || { echo '::error::High/critical vulnerabilities or invalid OSV report.'; exit 1; }
-
       - name: Set up uv
         if: steps.changes.outputs.source != 'false' || steps.changes.outputs.scanner_config == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -165,6 +130,18 @@ jobs:
           cache-local-path: ${{ runner.temp }}/security-uv-cache
           prune-cache: false
           save-cache: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+      - name: Test dependency audit
+        if: steps.changes.outputs.scanner_config != 'false'
+        run: >-
+          uv run --no-config --no-project --isolated --python 3.12
+          python -I -B -m unittest discover -s .github/scripts -p test_audit_dependencies.py
+
+      - name: Audit dependencies
+        if: steps.changes.outputs.source != 'false' || steps.changes.outputs.scanner_config == 'true'
+        run: >-
+          uv run --no-config --no-project --isolated --python 3.12
+          python -I -B .github/scripts/audit_dependencies.py
 
       - name: Scan first-party code
         if: steps.changes.outputs.source != 'false' || steps.changes.outputs.scanner_config == 'true'
